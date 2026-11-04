@@ -1,0 +1,54 @@
+// 描画なしで集合の更新・削除・ホスト参照を確認する数値サンプル。
+struct Bullet {
+    position: vec2;
+    velocity: vec2;
+    radius: f32;
+    life: f32;
+}
+state bullets: pool<Bullet> = pool(100000);
+
+export fn fill(count: u32) -> bool {
+    bullets.clear();
+    let mut i: u32 = 0;
+    while i < count {
+        let added = bullets.push(Bullet {
+            position: vec2(f32(i), 0.0),
+            velocity: vec2(2.0, 1.0),
+            radius: 0.5,
+            life: f32(i % 4) + 1.0
+        });
+        if added == false { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn advance(p: vec2, v: vec2, dt: f32) -> vec2 {
+    return p + v * dt;
+}
+
+export fn step(dt: f32) {
+    foreach b in bullets {
+        b.position = advance(b.position, b.velocity, dt);
+        b.life = b.life - dt;
+        if b.life <= 0.0 { remove b; }
+        // ゼロ除算となる個体は短絡で演算しない。
+        if b.position.y != 0.0 && b.radius / b.position.y > 1.0 {
+            b.radius = 0.25;
+        }
+    }
+}
+
+export fn count() -> u32 { return bullets.len(); }
+export fn fail(divisor: f32) {
+    foreach b in bullets { b.radius = 1.0 / divisor; }
+}
+
+export fn main() -> i32 {
+    if fill(65) == false { return 1; }
+    step(1.0);
+    if count() != 48 { return 2; }
+    step(4.0);
+    if count() != 0 { return 3; }
+    return 0;
+}

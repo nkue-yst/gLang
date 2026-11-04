@@ -1,0 +1,17 @@
+[package]
+name = "gvm-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gvm"
+path = "src/main.rs"
+
+[dependencies]
+gvm-bytecode.workspace = true
+gvm-runtime.workspace = true
+
+[dev-dependencies]
+glang-compiler.workspace = true

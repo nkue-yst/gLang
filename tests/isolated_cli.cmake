@@ -1,0 +1,17 @@
+# ソースやcompilerを含めない配置から、バイトコードだけで実行する。
+file(MAKE_DIRECTORY "${DEPLOYMENT}")
+file(COPY_FILE "${RUNNER}" "${DEPLOYMENT}/gvm.exe" ONLY_IF_DIFFERENT)
+foreach(dimensions IN ITEMS 2 3)
+    file(COPY_FILE "${FIXTURES}/bullets${dimensions}d.glbc" "${DEPLOYMENT}/bullets${dimensions}d.glbc" ONLY_IF_DIFFERENT)
+    foreach(mode IN ITEMS normal reference)
+        set(options --report)
+        if(mode STREQUAL reference)
+            list(APPEND options --reference)
+        endif()
+        execute_process(COMMAND "${DEPLOYMENT}/gvm.exe" "bullets${dimensions}d.glbc" ${options}
+            WORKING_DIRECTORY "${DEPLOYMENT}" RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE report)
+        if(NOT result EQUAL 0 OR NOT output STREQUAL "main returned 0\n" OR NOT report MATCHES "pool_data_bytes:")
+            message(FATAL_ERROR "Isolated runner failed: ${result}: ${output} ${report}")
+        endif()
+    endforeach()
+endforeach()

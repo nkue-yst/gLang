@@ -1,0 +1,11 @@
+/docs/development/
+/AGENTS.md
+/target/
+/language/**/target/
+/out/
+/build/
+/dist/
+/CMakeUserPresets.json
+/.vs/
+/.vscode/
+*.user

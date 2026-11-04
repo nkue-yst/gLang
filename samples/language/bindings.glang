@@ -1,0 +1,36 @@
+// C++の型付き接続で基本4型とvoidを往復する。
+import fn boolean(value: bool) -> bool;
+import fn integer(value: i32) -> i32;
+import fn unsigned_integer(value: u32) -> u32;
+import fn floating(value: f32) -> f32;
+import fn notify(value: i32);
+
+export fn bool_value(value: bool) -> bool {
+    return boolean(value);
+}
+
+export fn i32_value(value: i32) -> i32 {
+    return integer(value);
+}
+
+export fn u32_value(value: u32) -> u32 {
+    return unsigned_integer(value);
+}
+
+export fn f32_value(value: f32) -> f32 {
+    return floating(value);
+}
+
+export fn send(value: i32) {
+    notify(value);
+}
+import fn vector2(value: vec2) -> vec2;
+import fn vector3(value: vec3) -> vec3;
+
+export fn vec2_value(value: vec2) -> vec2 {
+    return vector2(value) * 2.0;
+}
+
+export fn vec3_value(value: vec3) -> vec3 {
+    return vector3(value) + vec3(1.0, 2.0, 3.0);
+}

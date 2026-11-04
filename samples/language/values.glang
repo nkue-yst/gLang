@@ -1,0 +1,74 @@
+// 構造体は値コピーし、内部関数からも値で返す。
+struct Particle {
+    position: vec3;
+    velocity: vec3;
+    life: i32;
+    active: bool;
+}
+
+const initial: Particle = Particle {
+    position: vec3(1.0, 2.0, 3.0),
+    velocity: vec3(2.0, 0.0, 0.0),
+    life: 10,
+    active: true
+};
+state particle: Particle = initial;
+state particles: pool<Particle> = pool(2);
+
+export fn seed_view() {
+    particles.clear();
+    let added = particles.push(initial);
+    if added == false {
+        trap(1);
+    }
+}
+
+fn advance(value: Particle, dt: f32) -> Particle {
+    let mut next = value;
+    next.position = value.position + value.velocity * dt;
+    next.life = value.life - 1;
+    return next;
+}
+
+export fn main() -> i32 {
+    particle = advance(particle, 0.5);
+    let original = particle;
+    particle.position.y = 20.0;
+    if original.position.x != 2.0 || original.position.y != 2.0 || particle.position.y != 20.0 {
+        return 1;
+    }
+    if particle.life != 9 || particle.active == false {
+        return 2;
+    }
+    if dot(vec2(3.0, 4.0), vec2(3.0, 4.0)) != 25.0 {
+        return 3;
+    }
+    // 集合からの読取りも値コピー。変更はsetで明示的に反映する。
+    let added = particles.push(original);
+    if added == false || particles.len() != 1 {
+        return 4;
+    }
+    let mut stored = particles.get(0);
+    stored.position.z = 30.0;
+    particles.set(0, stored);
+    if particles.get(0).position.z != 30.0 || original.position.z != 3.0 {
+        return 5;
+    }
+    foreach p in particles {
+        p.position = advance(p, 0.5).position;
+    }
+    if particles.get(0).position.x != 3.0 {
+        return 7;
+    }
+    foreach p in particles {
+        remove p;
+    }
+    if particles.len() != 0 {
+        return 8;
+    }
+    particles.clear();
+    if particles.len() != 0 || particles.capacity() != 2 {
+        return 6;
+    }
+    return 0;
+}

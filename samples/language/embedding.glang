@@ -1,0 +1,22 @@
+// ホストとの接続試験。stateと外部作用は別々の所有者が管理する。
+state total: i32 = 10;
+import fn host_add(left: i32, right: i32) -> i32;
+import fn host_fail(code: u32);
+
+export fn step(amount: i32) -> i32 {
+    total = host_add(total, amount);
+    return total;
+}
+
+export fn count() -> i32 {
+    return total;
+}
+
+export fn fail() {
+    total = 99;
+    host_fail(42);
+}
+
+export fn trap_now() {
+    trap(9);
+}

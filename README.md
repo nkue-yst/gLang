@@ -1,0 +1,19 @@
+# gLang
+
+gLang は静的型付きの言語、gVM はそのバイトコードを実行する VM です。Rust 製のコンパイラー `glangc` と単独実行コマンド `gvm`、C / C++ 組込み用ライブラリを提供します。描画・音声ライブラリやゲームエンジンは不要です。
+
+**現在は Ver.0.1.0 の開発版です。** 基本 4 型、vec2 / vec3、平坦な構造体、固定容量集合、関数、制御構文、永続状態、ホスト関数、実行予算、C ABI と C++ の簡易 API に対応します。読み取り専用列ビューにも対応します。幅 64 の foreach と安定順序の削除に対応します。単独数値サンプルを幅 1 の参照実行と照合しています。
+
+Windows x64 / MSVC と Rust 1.99.1 で確認しています。リポジトリのルートで実行します。
+
+```powershell
+cargo build --workspace --release --locked
+New-Item -ItemType Directory -Path out -Force | Out-Null
+.\target\release\glangc.exe samples/language/minimal.glang -o out/minimal.glbc
+if ($LASTEXITCODE -ne 0) { throw "コンパイルに失敗しました" }
+.\target\release\gvm.exe out/minimal.glbc
+```
+
+成功時は `main returned 0` を表示します。環境の準備、C++ への組込み、エラーと制約は [利用者向け仕様](docs/user/language-and-vm.md) を参照してください。
+
+C++ では CMake の `add_subdirectory` でこのリポジトリを取り込み、`gVM::Runtime` をリンクできます。単独の CMake 試験は `cmake --preset windows`、`cmake --build --preset debug --parallel`、`ctest --preset debug` で実行します。GPU・音声デバイスは不要です。
