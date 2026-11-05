@@ -97,6 +97,20 @@ impl Pool {
         self.has_removed = false;
     }
 
+    // 幅64側はブロック全体の削除ビットを毎回上書きする。参照実行に戻る時だけ未訪問分を消す。
+    pub fn begin_blocks(&mut self) {
+        self.has_removed = false;
+    }
+
+    pub fn set_removals(&mut self, start: usize, removed: u64) {
+        self.removed[start / 64] = removed;
+        self.has_removed |= removed != 0;
+    }
+
+    pub fn clear_removals_from(&mut self, start: usize) {
+        self.removed[start / 64..self.len.div_ceil(64)].fill(0);
+    }
+
     pub fn remove(&mut self, index: usize) {
         self.removed[index / 64] |= 1u64 << (index % 64);
         self.has_removed = true;
@@ -123,6 +137,66 @@ impl Pool {
         }
         self.len = destination;
         Ok(())
+    }
+
+    pub fn compact_blocks(&mut self, fuel: &mut u64) -> Result<(), Error> {
+        if self.has_removed == false {
+            return Ok(());
+        }
+        let columns = self.columns.len() as u64;
+        // 予算が途中で尽き得る場合だけ、従来の1個体ずつの順序で消費・反映する。
+        if *fuel < (self.len as u64).saturating_mul(1 + columns) {
+            return self.compact(fuel);
+        }
+        *fuel -= self.len as u64;
+        let mut dst = 0;
+        for start in (0..self.len).step_by(64) {
+            let count = 64.min(self.len - start);
+            let mut keep = (!self.removed[start / 64]) & (u64::MAX >> (64 - count));
+            while keep != 0 {
+                let first = keep.trailing_zeros() as usize;
+                let run = (keep >> first).trailing_ones() as usize;
+                let src = start + first;
+                if src != dst {
+                    for column in &mut self.columns {
+                        match column {
+                            Column::Bool(v) => v.copy_within(src..src + run, dst),
+                            Column::Word(v) => v.copy_within(src..src + run, dst),
+                        }
+                    }
+                    *fuel -= run as u64 * columns;
+                }
+                dst += run;
+                // この連続区間以降の生存ビットだけを残す。64bitシフトを避ける。
+                keep &= u64::MAX.checked_shl((first + run) as u32).unwrap_or(0);
+            }
+        }
+        self.len = dst;
+        Ok(())
+    }
+
+    pub fn read_block(&self, word: usize, start: usize, out: &mut [u32]) {
+        let rows = start..start + out.len();
+        match &self.columns[word] {
+            Column::Word(values) => out.copy_from_slice(&values[rows]),
+            Column::Bool(values) => {
+                for (dst, src) in out.iter_mut().zip(&values[rows]) {
+                    *dst = u32::from(*src);
+                }
+            }
+        }
+    }
+
+    pub fn write_block(&mut self, word: usize, start: usize, input: &[u32]) {
+        let rows = start..start + input.len();
+        match &mut self.columns[word] {
+            Column::Word(values) => values[rows].copy_from_slice(input),
+            Column::Bool(values) => {
+                for (dst, src) in values[rows].iter_mut().zip(input) {
+                    *dst = *src as u8;
+                }
+            }
+        }
     }
 
     pub fn read_word(&self, word: usize, index: usize) -> u32 {

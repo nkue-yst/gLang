@@ -150,15 +150,19 @@ impl Value {
     }
 
     /// 先頭のty.words()成分をコピーする。入力にはその長さ以上が必要。
+    #[inline]
     pub fn from_words(ty: Type, words: &[u32]) -> Self {
-        assert!(ty.host_value(), "records are not host values");
-        let mut value = Self {
+        let extra = match ty {
+            Type::Vec2 => [words[1], 0],
+            Type::Vec3 => [words[1], words[2]],
+            Type::Record(_) => panic!("records are not host values"),
+            _ => [0; 2],
+        };
+        Self {
             ty,
             bits: words[0],
-            extra: [0; 2],
-        };
-        value.extra[..ty.words() - 1].copy_from_slice(&words[1..ty.words()]);
-        value
+            extra,
+        }
     }
 }
 

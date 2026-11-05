@@ -13,7 +13,12 @@ pub(crate) fn charge(fuel: &mut u64, cost: u64) -> Result<(), Error> {
     Ok(())
 }
 
-fn value<const WIDTH: usize>(registers: &[u32], offset: usize, lane: usize, ty: Type) -> Value {
+pub(super) fn value<const WIDTH: usize>(
+    registers: &[u32],
+    offset: usize,
+    lane: usize,
+    ty: Type,
+) -> Value {
     let mut words = [0; 3];
     for (index, word) in words.iter_mut().enumerate().take(ty.words()) {
         *word = registers[(offset + index) * WIDTH + lane];
@@ -21,7 +26,12 @@ fn value<const WIDTH: usize>(registers: &[u32], offset: usize, lane: usize, ty: 
     Value::from_words(ty, &words)
 }
 
-fn store<const WIDTH: usize>(registers: &mut [u32], offset: usize, lane: usize, value: Value) {
+pub(super) fn store<const WIDTH: usize>(
+    registers: &mut [u32],
+    offset: usize,
+    lane: usize,
+    value: Value,
+) {
     for (index, word) in value.words().into_iter().enumerate().take(value.ty.words()) {
         registers[(offset + index) * WIDTH + lane] = word;
     }
@@ -50,12 +60,14 @@ pub(crate) fn execute<const WIDTH: usize>(
     registers: &mut [u32],
     masks: &mut [u64],
     fuel: &mut u64,
+    mut start: usize,
 ) -> Result<(), Error> {
     let function = &module.functions[index];
     let element_words = offsets[1];
     let words = |r: u16| offsets[usize::from(r) + 1] - offsets[usize::from(r)];
-    pool.begin_iteration();
-    let mut start = 0;
+    if start == 0 {
+        pool.begin_iteration();
+    }
     while start < pool.len {
         let lanes = WIDTH.min(pool.len - start);
         // 捕捉・要素の展開とマスク初期化も、仕事を始める前に予算へ計上する。

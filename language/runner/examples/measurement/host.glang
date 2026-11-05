@@ -1,0 +1,20 @@
+import fn echo(value: i32) -> i32;
+struct Item { id: u32; }
+state items: pool<Item> = pool(1);
+state total: i32 = 0;
+fn plus(a: i32) -> i32 { return a + 1; }
+export fn scalar() -> i32 {
+    total = 0;
+    let mut i = 0;
+    while i < 8 { total = plus(total); i = i + 1; }
+    return total;
+}
+export fn local() -> i32 { return 7; }
+export fn once() -> i32 { return echo(7); }
+export fn eight() -> i32 {
+    let mut v = 7;
+    let mut i = 0;
+    while i < 8 { v = echo(v); i = i + 1; }
+    return v;
+}
+export fn main() -> i32 { return 0; }

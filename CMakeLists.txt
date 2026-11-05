@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(gLang VERSION 0.1.0 LANGUAGES C CXX)
+project(gLang VERSION 0.2.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "gLang C ABI integration requires Windows x64 and MSVC")

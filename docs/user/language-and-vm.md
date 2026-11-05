@@ -2,16 +2,16 @@
 
 gLang は静的型付きの言語、gVM はそのバイトコードを実行する VM です。ソースは `.glang`、バイトコードは `.glbc`（gLang Bytecode）を使います。入力は拡張子だけで判断せず、ソースの構文とモジュールの形式を検証します。
 
-仕様版：VM 最小仕様 0.1 Draft。実装版：Ver.0.1.0。**基本 4 型・ベクトル・構造体・制御構文・永続状態、ホスト関数と C++ 組込みに対応します。VM 最小仕様 0.1 Draft に対応する単独の言語・VM 開発版です。** 単独実行とホストアプリケーションへの組込みで、同じ言語規則・バイトコード・VM を使う設計です。
+仕様版：VM 最小仕様 0.1 Draft。実装版：Ver.0.2.0。**基本 4 型・ベクトル・構造体・制御構文・永続状態、ホスト関数と C++ 組込みに対応します。VM 最小仕様 0.1 Draft に対応する単独の言語・VM 開発版です。** 単独実行とホストアプリケーションへの組込みで、同じ言語規則・バイトコード・VM を使う設計です。
 
-| Ver.0.1.0 の対応 | 内容 |
+| Ver.0.2.0 の対応 | 内容 |
 | --- | --- |
 | 実装済み | `bool`、`i32`、`u32`、`f32`、`vec2/vec3` と成分操作・`dot`、平坦な `struct`、固定容量 `pool` の push/get/set/len/capacity/clear、明示的変換、`const`、ローカル変数、関数と `export`、算術・比較・短絡評価、`if/else`、`while`、`break/continue`、`return`、`trap`、scalar 数学関数、基本型・ベクトル型・構造体の `state`、`import`、C ABI、読み取り専用の列ビュー、幅 64 の foreach・remove |
 | 対象外 | エディター、ゲーム |
 
-未対応の宣言や組込み型は `UnsupportedFeature` 等の診断で拒否します。foreach は幅 64 で実行します。実行幅は言語の値や削除順を変えません。
+未対応の宣言や組込み型は `UnsupportedFeature` 等の診断で拒否します。foreach は幅 64 で実行します。Ver.0.2.0 では、VM の準備時に各命令が使う列と型を解決して一括更新を高速化しています。Ver.0.1.0 の形式 0.3 のバイトコードをそのまま実行でき、同じ入力と実行予算で数値結果・失敗位置・削除順を保ちます。
 
-## Ver.0.1.0 の使い方
+## Ver.0.2.0 の使い方
 
 Windows x64、Visual Studio 2022 の C++ ビルドツールと Windows SDK、Rust 1.99.1 の `x86_64-pc-windows-msvc` toolchain を使います。Rust は [公式 rustup](https://rust-lang.org/tools/install/) から導入できます。リポジトリの toolchain 定義が利用する版を固定します。単独実行系は描画・音声の DLL や GPU を必要としません。
 
@@ -50,7 +50,7 @@ if ($LASTEXITCODE -ne 0) { throw "コンパイルに失敗しました" }
 
 ### メモリ報告と数値サンプル
 
-`glangc --report` は集合列・削除ビット・state・値スタック・kernel 作業領域の必要バイト数を出力します。管理情報は推定に含めず、`gvm --report` の実確保内訳で確認します。Rust の `stats().memory`、C の `gvm_get_memory_stats` でも同じ内訳を取得できます。C の管理情報には ABI 用の登録表等も含み、内訳の合計は `gvm_get_stats` の owned_bytes と一致します。ピークには読込み元バイトコードとの共存と検証用の一時領域を含みます。アロケーター、OS、ホスト資源の管理量を含むプロセス全体の値ではありません。
+`glangc --report` は集合列・削除ビット・state・値スタック・kernel 作業領域の必要バイト数を出力します。この推定には準備済み命令表や管理情報が含まれません。`gvm --report` で確認できる実確保内訳では、準備済み命令表と列の使用情報を `kernel_bytes` に含め、所有量の上限にも計上します。Rust の `stats().memory`、C の `gvm_get_memory_stats` でも同じ内訳を取得できます。C の管理情報には ABI 用の登録表等も含み、内訳の合計は `gvm_get_stats` の owned_bytes と一致します。ピークには読込み元バイトコードとの共存と検証用の一時領域を含みます。アロケーター、OS、ホスト資源の管理量を含むプロセス全体の値ではありません。
 
 `samples/language/bullets2d.glang` と `bullets3d.glang` は 10 万個を予約する描画なしサンプルです。main は 65 個の生成・更新・削除を検査します。2D の列は 2,400,000 B、3D は 3,200,000 B、削除ビットは各 12,504 B（u64 単位へ切上げ）です。メモリ上限は列以外の作業領域も含めて設定します。
 
@@ -124,7 +124,7 @@ export fn step(amount: i32) -> i32 {
 
 ### C / C++ からの利用
 
-公開ヘッダーは `<gvm/gvm.h>`、C ABI 版は 1 です。製品版 Ver.0.1.0、バイトコード形式 0.3、import 接続版 1 と区別してください。ヘッダーと staticlib は同じ版を使います。Windows x64 / MSVC、C++23、CMake 3.22 以上を使い、利用する C++ ターゲットから `gVM::Runtime` をリンクします。CMake ビルドは Debug / Release とも `/MD` とし、Debug のデバッグ情報・assert・最適化無効は維持します。
+公開ヘッダーは `<gvm/gvm.h>`、C ABI 版は 1 です。製品版 Ver.0.2.0、バイトコード形式 0.3、import 接続版 1 と区別してください。ヘッダーと staticlib は同じ版を使います。Windows x64 / MSVC、C++23、CMake 3.22 以上を使い、利用する C++ ターゲットから `gVM::Runtime` をリンクします。CMake ビルドは Debug / Release とも `/MD` とし、Debug のデバッグ情報・assert・最適化無効は維持します。
 
 ```powershell
 cmake --preset windows

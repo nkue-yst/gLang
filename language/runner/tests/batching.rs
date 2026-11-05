@@ -208,10 +208,16 @@ fn memory_breakdown_matches_estimate_and_obeys_peak_budget() {
             let m = stats.memory;
             assert_eq!(m.pool_data_bytes, requirements.pool_data_bytes);
             assert_eq!(m.pool_removal_bytes, requirements.pool_removal_bytes);
-            assert_eq!(
-                m.kernel_bytes,
-                requirements.kernel_words * 4 * width + requirements.kernel_instructions * 8
-            );
+            let scratch =
+                requirements.kernel_words * 4 * width + requirements.kernel_instructions * 8;
+            if width == 1 {
+                assert_eq!(m.kernel_bytes, scratch);
+            } else {
+                assert!(
+                    m.kernel_bytes > scratch,
+                    "prepared instructions are charged"
+                );
+            }
             assert_eq!(
                 stats.owned_bytes,
                 m.module_bytes

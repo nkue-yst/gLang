@@ -10,3 +10,6 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 gvm-bytecode.workspace = true
+
+[dev-dependencies]
+glang-compiler.workspace = true

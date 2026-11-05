@@ -1,5 +1,8 @@
 //! 検証済みの型付きレジスターコードを実行する、エンジン非依存のgVM。
 
+mod batch;
+#[cfg(test)]
+mod batch_tests;
 pub mod ffi;
 mod kernel;
 mod pool;
@@ -124,6 +127,7 @@ pub struct Vm<'host> {
     kernel_registers: Vec<u32>,
     kernel_masks: Vec<u64>,
     kernel_width: usize,
+    plans: Vec<batch::Plan>,
     state_offsets: Vec<usize>,
     record_offsets: Vec<Vec<usize>>,
     states: Vec<u32>,
@@ -200,6 +204,25 @@ impl<'host> Vm<'host> {
                 &mut budget,
             )?);
         }
+        // 幅1は元の命令を直接実行する。幅64の派生表も同じ所有メモリ上限で確保する。
+        let mut plans = budget.vector(
+            if kernel_width != 1 && requirements.kernel_instructions != 0 {
+                module.functions.len()
+            } else {
+                0
+            },
+        )?;
+        if plans.capacity() != 0 {
+            for (function, offsets) in module.functions.iter().zip(&register_offsets) {
+                plans.push(batch::Plan::new(
+                    &module,
+                    function,
+                    offsets,
+                    &record_offsets,
+                    &mut budget,
+                )?);
+            }
+        }
         let mut state_offsets = budget.vector(module.states.len() + 1)?;
         state_offsets.push(0);
         for value in &module.states {
@@ -274,7 +297,9 @@ impl<'host> Vm<'host> {
             stack_bytes: registers.capacity() * size_of::<u32>()
                 + frames.capacity() * size_of::<Frame>(),
             kernel_bytes: kernel_registers.capacity() * size_of::<u32>()
-                + kernel_masks.capacity() * size_of::<u64>(),
+                + kernel_masks.capacity() * size_of::<u64>()
+                + plans.capacity() * size_of::<batch::Plan>()
+                + plans.iter().map(batch::Plan::bytes).sum::<usize>(),
             management_bytes: 0,
         };
         memory.management_bytes = budget.used
@@ -297,6 +322,7 @@ impl<'host> Vm<'host> {
             kernel_registers,
             kernel_masks,
             kernel_width,
+            plans,
             state_offsets,
             record_offsets,
             states,
@@ -645,22 +671,40 @@ impl<'host> Vm<'host> {
                     let kernel_offsets = &self.register_offsets[index];
                     let captures =
                         kernel_offsets[usize::from(kernel_function.parameters)] - kernel_offsets[1];
-                    let execute = if self.kernel_width == 1 {
-                        kernel::execute::<1>
+                    let pool = &mut self.pools[usize::from(i.a)];
+                    let captures = &self.registers[c..c + captures];
+                    if let Some(plan) = self.plans.get(index) {
+                        batch::execute(
+                            &self.module,
+                            index,
+                            kernel_offsets,
+                            &self.record_offsets,
+                            plan,
+                            pool,
+                            captures,
+                            &mut self.kernel_registers,
+                            &mut self.kernel_masks,
+                            &mut self.stats.fuel_remaining,
+                        )
                     } else {
-                        kernel::execute::<{ kernel::WIDTH }>
-                    };
-                    execute(
-                        &self.module,
-                        index,
-                        kernel_offsets,
-                        &self.record_offsets,
-                        &mut self.pools[usize::from(i.a)],
-                        &self.registers[c..c + captures],
-                        &mut self.kernel_registers,
-                        &mut self.kernel_masks,
-                        &mut self.stats.fuel_remaining,
-                    )
+                        let execute = if self.kernel_width == 1 {
+                            kernel::execute::<1>
+                        } else {
+                            kernel::execute::<{ kernel::WIDTH }>
+                        };
+                        execute(
+                            &self.module,
+                            index,
+                            kernel_offsets,
+                            &self.record_offsets,
+                            pool,
+                            captures,
+                            &mut self.kernel_registers,
+                            &mut self.kernel_masks,
+                            &mut self.stats.fuel_remaining,
+                            0,
+                        )
+                    }
                     .map_err(|e| if e.position.is_some() { e } else { locate(e) })?;
                 }
                 Op::PoolLen => self.registers[a] = self.pools[usize::from(i.b)].len as u32,
@@ -802,7 +846,13 @@ impl<'host> Vm<'host> {
 }
 
 fn write_value(words: &mut [u32], offset: usize, value: Value) {
-    words[offset..offset + value.ty.words()].copy_from_slice(&value.words()[..value.ty.words()]);
+    // scalarの頻出経路では可変長コピーを挟まず、1ワードだけを格納する。
+    if value.ty.vector() {
+        words[offset..offset + value.ty.words()]
+            .copy_from_slice(&value.words()[..value.ty.words()]);
+    } else {
+        words[offset] = value.bits;
+    }
 }
 
 fn layout(

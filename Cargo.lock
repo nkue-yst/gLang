@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "glang-compiler"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gvm-bytecode",
 ]
 
 [[package]]
 name = "gvm-bytecode"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "gvm-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "glang-compiler",
  "gvm-bytecode",
@@ -24,7 +24,8 @@ dependencies = [
 
 [[package]]
 name = "gvm-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "glang-compiler",
  "gvm-bytecode",
 ]
