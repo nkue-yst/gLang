@@ -68,10 +68,11 @@ namespace gvm
         concept VmValue = std::same_as<T, bool> || std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t> ||
                           std::same_as<T, float> || std::same_as<T, Vec2> || std::same_as<T, Vec3>;
 
-        template <class T> constexpr std::uint32_t type()
+        template <class T> constexpr std::uint32_t TypeTag()
         {
             static_assert(VmValue<T> || std::same_as<T, void>,
-                          "gVM supports bool, int32_t, uint32_t, float, Vec2, Vec3 and void results");
+                          "gVM supports bool, int32_t, uint32_t, float, Vec2, Vec3 and "
+                          "void results");
             if constexpr (std::same_as<T, bool>) {
                 return GVM_BOOL;
             }
@@ -95,7 +96,7 @@ namespace gvm
             }
         }
 
-        template <VmValue T> GvmValue encode(T value) noexcept
+        template <VmValue T> GvmValue Encode(T value) noexcept
         {
             if constexpr (std::same_as<T, bool>) {
                 return {GVM_BOOL, {value ? 1u : 0u, 0, 0}};
@@ -109,11 +110,11 @@ namespace gvm
                          std::bit_cast<std::uint32_t>(value.z)}};
             }
             else {
-                return {type<T>(), {std::bit_cast<std::uint32_t>(value), 0, 0}};
+                return {TypeTag<T>(), {std::bit_cast<std::uint32_t>(value), 0, 0}};
             }
         }
 
-        template <VmValue T> T decode(const GvmValue& value) noexcept
+        template <VmValue T> T Decode(const GvmValue& value) noexcept
         {
             if constexpr (std::same_as<T, bool>) {
                 return value.words[0] != 0;
@@ -130,7 +131,7 @@ namespace gvm
             }
         }
 
-        inline void check(GvmStatus status, const GvmDiagnostic& diagnostic)
+        inline void Check(GvmStatus status, const GvmDiagnostic& diagnostic)
         {
             if (status != GVM_OK) {
                 throw Error(status, diagnostic);
@@ -143,19 +144,19 @@ namespace gvm
         {
             static_assert((VmValue<Args> && ...), "gVM arguments must be supported values, not references or pointers");
             using Type = R(Args...);
-            inline static constexpr auto parameters = std::array<std::uint32_t, sizeof...(Args)>{type<Args>()...};
-            inline static constexpr std::uint32_t result = type<R>();
+            inline static constexpr auto kParameters = std::array<std::uint32_t, sizeof...(Args)>{TypeTag<Args>()...};
+            inline static constexpr std::uint32_t kResult = TypeTag<R>();
 
-            template <class F, std::size_t... I>
-            static void invoke(F& function, const GvmValue* arguments, GvmValue* output, std::index_sequence<I...>)
+            template <class F, std::size_t... i>
+            static void Invoke(F& function, const GvmValue* arguments, GvmValue* output, std::index_sequence<i...>)
             {
                 if constexpr (std::same_as<R, void>) {
                     // 常に例外を返すvoid関数にも、到達不能な後処理を生成しない。
                     *output = {GVM_VOID, {0, 0, 0}};
-                    std::invoke(function, decode<Args>(arguments[I])...);
+                    std::invoke(function, Decode<Args>(arguments[i])...);
                 }
                 else {
-                    *output = encode<R>(std::invoke(function, decode<Args>(arguments[I])...));
+                    *output = Encode<R>(std::invoke(function, Decode<Args>(arguments[i])...));
                 }
             }
         };
@@ -189,17 +190,17 @@ namespace gvm
             }
             F function;
 
-            static std::uint32_t callback(void* data, const GvmValue* arguments, std::size_t count,
+            static std::uint32_t Callback(void* data, const GvmValue* arguments, std::size_t count,
                                           GvmValue* output) noexcept
             {
                 using Info = Signature<S>;
-                if (count != Info::parameters.size()) {
+                if (count != Info::kParameters.size()) {
                     return UINT32_MAX;
                 }
                 // 例外はC ABIを越えさせない。予期しない例外もホスト失敗へ変換する。
                 try {
-                    Info::invoke(static_cast<Binding*>(data)->function, arguments, output,
-                                 std::make_index_sequence<Info::parameters.size()>{});
+                    Info::Invoke(static_cast<Binding*>(data)->function, arguments, output,
+                                 std::make_index_sequence<Info::kParameters.size()>{});
                     return 0;
                 } catch (const HostFailure& failure) {
                     return failure.code == 0 ? UINT32_MAX : failure.code;
@@ -224,30 +225,30 @@ namespace gvm
 
         template <class F>
             requires(std::is_pointer_v<F> && std::is_function_v<std::remove_pointer_t<F>>)
-        void bind_static(std::string name, F function)
+        void BindStatic(std::string name, F function)
         {
             if (function == nullptr) {
                 throw std::invalid_argument("null host function");
             }
-            add<typename detail::Signature<F>::Type>(std::move(name), function);
+            Add<typename detail::Signature<F>::Type>(std::move(name), function);
         }
 
-        template <class F> void bind_lambda(std::string name, F function)
+        template <class F> void BindLambda(std::string name, F function)
         {
             using S = typename detail::Signature<decltype(&F::operator())>::Type;
-            add<S>(std::move(name), std::move(function));
+            Add<S>(std::move(name), std::move(function));
         }
 
         // 対象は借用する。オブジェクトはVMより長く生存させる。
         template <class T, class M>
             requires std::is_member_function_pointer_v<M>
-        void bind_raw(std::string name, T& object, M method)
+        void BindRaw(std::string name, T& object, M method)
         {
             if (method == nullptr) {
                 throw std::invalid_argument("null host method");
             }
             using S = typename detail::Signature<M>::Type;
-            add<S>(std::move(name), [&object, method](auto... arguments) -> decltype(auto) {
+            Add<S>(std::move(name), [&object, method](auto... arguments) -> decltype(auto) {
                 return std::invoke(method, object, arguments...);
             });
         }
@@ -262,14 +263,14 @@ namespace gvm
         };
         std::vector<Entry> entries_;
 
-        template <class S, class F> void add(std::string name, F function)
+        template <class S, class F> void Add(std::string name, F function)
         {
             using Info = detail::Signature<S>;
             using B = detail::Binding<S, F>;
             auto binding = std::make_unique<B>(std::move(function));
-            const auto descriptor =
-                GvmImport{nullptr,      name.size(),  1, Info::parameters.data(), Info::parameters.size(), Info::result,
-                          &B::callback, binding.get()};
+            const auto descriptor = GvmImport{
+                nullptr,      name.size(),  1, Info::kParameters.data(), Info::kParameters.size(), Info::kResult,
+                &B::Callback, binding.get()};
             entries_.push_back({std::move(name), std::move(binding), descriptor});
         }
     };
@@ -309,20 +310,20 @@ namespace gvm
             return info_.capacity;
         }
 
-        template <class T> std::span<const T> column(std::string_view field, std::uint32_t component = 0) const
+        template <class T> std::span<const T> Column(std::string_view field, std::uint32_t component = 0) const
         {
             static_assert(std::same_as<T, std::uint8_t> || std::same_as<T, std::int32_t> ||
                           std::same_as<T, std::uint32_t> || std::same_as<T, float>);
             auto column = GvmColumn{};
             auto error = GvmDiagnostic{};
-            detail::check(gvm_get_pool_column(vm_, view_, field.data(), field.size(), component, &column, &error),
+            detail::Check(gvm_get_pool_column(vm_, view_, field.data(), field.size(), component, &column, &error),
                           error);
             constexpr auto expected = [] {
                 if constexpr (std::same_as<T, std::uint8_t>) {
                     return GVM_BOOL;
                 }
                 else {
-                    return detail::type<T>();
+                    return detail::TypeTag<T>();
                 }
             }();
             if (column.type != expected || column.stride != sizeof(T)) {
@@ -338,7 +339,7 @@ namespace gvm
         PoolView(Gvm* vm, std::string_view name) : vm_(vm)
         {
             auto error = GvmDiagnostic{};
-            detail::check(gvm_inspect_pool(vm_, name.data(), name.size(), &view_, &info_, &error), error);
+            detail::Check(gvm_inspect_pool(vm_, name.data(), name.size(), &view_, &info_, &error), error);
         }
         Gvm* vm_;
         GvmPoolView view_{};
@@ -362,7 +363,7 @@ namespace gvm
             auto error = GvmDiagnostic{};
             const auto status = gvm_create(GVM_ABI_VERSION, bytes.data(), bytes.size(), limits, descriptors.data(),
                                            descriptors.size(), &vm_, &error);
-            detail::check(status, error);
+            detail::Check(status, error);
         }
 
         ~Vm()
@@ -376,44 +377,44 @@ namespace gvm
         Vm(Vm&&) = delete;
         Vm& operator=(Vm&&) = delete;
 
-        template <class S> Function<S> function(std::string_view name) const
+        template <class S> Function<S> ResolveFunction(std::string_view name) const
         {
             using Info = detail::Signature<S>;
             auto value = GvmExport{};
             auto error = GvmDiagnostic{};
-            detail::check(gvm_resolve_export(vm_, name.data(), name.size(), Info::parameters.data(),
-                                             Info::parameters.size(), Info::result, &value, &error),
+            detail::Check(gvm_resolve_export(vm_, name.data(), name.size(), Info::kParameters.data(),
+                                             Info::kParameters.size(), Info::kResult, &value, &error),
                           error);
             return Function<S>(value);
         }
 
         // 入出力の変換はスタック上。署名・所属VM・状態の検証はC ABIへ共通化する。
         template <class R, class... Args>
-        R call(const Function<R(Args...)>& function, std::type_identity_t<Args>... arguments)
+        R Call(const Function<R(Args...)>& function, std::type_identity_t<Args>... arguments)
         {
-            return call_with_fuel(fuel_, function, arguments...);
+            return CallWithFuel(kFuel, function, arguments...);
         }
 
         template <class R, class... Args>
-        R call_with_fuel(std::uint64_t fuel, const Function<R(Args...)>& function,
-                         std::type_identity_t<Args>... arguments)
+        R CallWithFuel(std::uint64_t fuel, const Function<R(Args...)>& function,
+                       std::type_identity_t<Args>... arguments)
         {
-            const auto values = std::array<GvmValue, sizeof...(Args)>{detail::encode<Args>(arguments)...};
+            const auto values = std::array<GvmValue, sizeof...(Args)>{detail::Encode<Args>(arguments)...};
             auto output = GvmValue{};
             auto error = GvmDiagnostic{};
-            detail::check(gvm_call(vm_, function.value_, values.data(), values.size(), fuel, &output, &error), error);
+            detail::Check(gvm_call(vm_, function.value_, values.data(), values.size(), fuel, &output, &error), error);
             if constexpr (std::same_as<R, void> == false) {
-                return detail::decode<R>(output);
+                return detail::Decode<R>(output);
             }
         }
 
-        void reset()
+        void Reset()
         {
             auto error = GvmDiagnostic{};
-            detail::check(gvm_reset(vm_, &error), error);
+            detail::Check(gvm_reset(vm_, &error), error);
         }
 
-        PoolView inspect_pool(std::string_view name)
+        PoolView InspectPool(std::string_view name)
         {
             return PoolView(vm_, name);
         }
@@ -427,6 +428,6 @@ namespace gvm
       private:
         Imports imports_;
         Gvm* vm_ = nullptr;
-        static constexpr std::uint64_t fuel_ = 1'000'000;
+        static constexpr std::uint64_t kFuel = 1'000'000;
     };
 } // namespace gvm

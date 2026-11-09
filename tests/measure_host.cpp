@@ -14,7 +14,7 @@ namespace
     using Clock = std::chrono::steady_clock;
 
     // 短い呼出しはまとめて測り、Rust側と同じく1呼出し当たりの時間を出す。
-    template <class F> void measure(std::string_view name, F operation)
+    template <class F> void Measure(std::string_view name, F operation)
     {
         auto samples = std::array<std::int64_t, 100>{};
         for (int sample = -30; sample < 100; ++sample) {
@@ -42,22 +42,22 @@ int main(int argc, char** argv)
     const auto bytes = std::vector<std::uint8_t>{std::istreambuf_iterator<char>(input), {}};
     std::size_t calls = 0;
     auto imports = gvm::Imports{};
-    imports.bind_lambda("echo", [&calls](std::int32_t value) {
+    imports.BindLambda("echo", [&calls](std::int32_t value) {
         ++calls;
         return value;
     });
     auto vm = gvm::Vm(bytes, std::move(imports));
     for (const auto* name : {"local", "once", "eight"}) {
-        const auto function = vm.function<std::int32_t()>(name);
-        measure(name, [&] {
-            if (vm.call_with_fuel(100000000, function) != 7) {
+        const auto function = vm.ResolveFunction<std::int32_t()>(name);
+        Measure(name, [&] {
+            if (vm.CallWithFuel(100000000, function) != 7) {
                 throw std::runtime_error("unexpected result");
             }
         });
     }
-    measure("view", [&] {
-        const auto view = vm.inspect_pool("items");
-        if (view.column<std::uint32_t>("id").empty() == false) {
+    Measure("view", [&] {
+        const auto view = vm.InspectPool("items");
+        if (view.Column<std::uint32_t>("id").empty() == false) {
             throw std::runtime_error("unexpected live count");
         }
     });

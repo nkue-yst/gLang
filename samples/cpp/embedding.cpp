@@ -8,7 +8,7 @@ struct GameHost
 {
     std::uint32_t calls = 0;
 
-    std::int32_t add(std::int32_t left, std::int32_t right)
+    std::int32_t Add(std::int32_t left, std::int32_t right)
     {
         const std::int64_t sum = static_cast<std::int64_t>(left) + right;
         if (sum < std::numeric_limits<std::int32_t>::min() || sum > std::numeric_limits<std::int32_t>::max()) {
@@ -29,24 +29,24 @@ int main(int argc, char** argv)
         if (input.is_open() == false) {
             throw std::runtime_error("cannot open module");
         }
-        const auto bytes = std::vector<std::uint8_t>{
-            std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        const auto bytes =
+            std::vector<std::uint8_t>{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 
         // ホストを先に作り、VMの破棄まで生存させる。型情報と値変換は自動生成する。
         auto host = GameHost{};
         auto imports = gvm::Imports{};
-        imports.bind_raw("host_add", host, &GameHost::add);
-        imports.bind_lambda("host_fail", [](std::uint32_t code) {
+        imports.BindRaw("host_add", host, &GameHost::Add);
+        imports.BindLambda("host_fail", [](std::uint32_t code) {
             throw gvm::HostFailure{code};
         });
         auto vm = gvm::Vm(bytes, std::move(imports));
 
-        const auto step = vm.function<std::int32_t(std::int32_t)>("step");
-        const auto count = vm.function<std::int32_t()>("count");
-        std::cout << "step=" << vm.call(step, 5) << '\n';
-        std::cout << "step=" << vm.call(step, 2) << '\n';
-        vm.reset();
-        std::cout << "reset=" << vm.call(count) << '\n';
+        const auto step = vm.ResolveFunction<std::int32_t(std::int32_t)>("step");
+        const auto count = vm.ResolveFunction<std::int32_t()>("count");
+        std::cout << "step=" << vm.Call(step, 5) << '\n';
+        std::cout << "step=" << vm.Call(step, 2) << '\n';
+        vm.Reset();
+        std::cout << "reset=" << vm.Call(count) << '\n';
         std::cout << "host_calls=" << host.calls << '\n';
         return 0;
     } catch (const gvm::Error& error) {

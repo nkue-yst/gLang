@@ -158,38 +158,40 @@ C ABI が所有する登録記述・変換領域・ハンドルもメモリ予�
 
 ### C++ の簡易 API
 
-C++23 では `<gvm/gvm.hpp>` を使うと、通常の C++ 関数を登録し、型付きの値で gLang の公開関数を呼べます。リンク先は同じ `gVM::Runtime` です。C API も引き続き使えます。以下は [実行できる C++ サンプル](../../samples/cpp/embedding.cpp) の主要部分です。`bytes` は [embedding.glang](../../samples/language/embedding.glang) をコンパイルしたバイト列、`GameHost::add` は二つの `std::int32_t` を加算するメンバー関数です。
+C++ の通常関数名は `BindRaw`、`ResolveFunction`、`Call`、`Reset` の形式です。旧名を使うホストは呼出しを更新してください。Rust API、C ABI、gLang に登録する関数名は変更していません。
+
+C++23 では `<gvm/gvm.hpp>` を使うと、通常の C++ 関数を登録し、型付きの値で gLang の公開関数を呼べます。リンク先は同じ `gVM::Runtime` です。C API も引き続き使えます。以下は [実行できる C++ サンプル](../../samples/cpp/embedding.cpp) の主要部分です。`bytes` は [embedding.glang](../../samples/language/embedding.glang) をコンパイルしたバイト列、`GameHost::Add` は二つの `std::int32_t` を加算するメンバー関数です。
 
 ```cpp
 auto host = GameHost{};
 auto imports = gvm::Imports{};
-imports.bind_raw("host_add", host, &GameHost::add);
-imports.bind_lambda("host_fail", [](std::uint32_t code) {
+imports.BindRaw("host_add", host, &GameHost::Add);
+imports.BindLambda("host_fail", [](std::uint32_t code) {
     throw gvm::HostFailure{code};
 });
 auto vm = gvm::Vm(bytes, std::move(imports));
 
-const auto step = vm.function<std::int32_t(std::int32_t)>("step");
-const auto count = vm.function<std::int32_t()>("count");
-const std::int32_t first = vm.call(step, 5);   // 15
-const std::int32_t second = vm.call(step, 2);  // 17
-vm.reset();
-const std::int32_t initial = vm.call(count);   // 10
+const auto step = vm.ResolveFunction<std::int32_t(std::int32_t)>("step");
+const auto count = vm.ResolveFunction<std::int32_t()>("count");
+const std::int32_t first = vm.Call(step, 5);  // 15
+const std::int32_t second = vm.Call(step, 2); // 17
+vm.Reset();
+const std::int32_t initial = vm.Call(count); // 10
 ```
 
-登録時に関数の型から引数・返り値・callback と値変換を生成するため、型タグの配列、引数個数、名前の長さ、`user_data`、`GvmValue` を手書きする必要はありません。import 接続版は 1 に固定します。export は `function<返り値の型(引数の型...)>` で取得し、名前と署名の照合後に `call` で実行します。取得した関数は元の VM でのみ使え、reset 後も有効です。
+登録時に関数の型から引数・返り値・callback と値変換を生成するため、型タグの配列、引数個数、名前の長さ、`user_data`、`GvmValue` を手書きする必要はありません。import 接続版は 1 に固定します。export は `ResolveFunction<返り値の型(引数の型...)>` で取得し、名前と署名の照合後に `Call` で実行します。取得した関数は元の VM でのみ使え、reset 後も有効です。
 
 | 登録方法 | 渡すものと寿命 |
 | --- | --- |
-| `imports.bind_static("name", function)` | 通常関数・static メンバー関数のポインター。型は自動判定 |
-| `imports.bind_raw("name", object, &Class::method)` | メンバー関数と対象オブジェクトの参照。const / noexcept に対応。対象は VM より長く生存させる |
-| `imports.bind_lambda("name", lambda)` | 引数型を明記したラムダ。値キャプチャとラムダ本体を所有し、move 専用のキャプチャも使える。参照キャプチャ先の寿命は呼出し側が管理 |
+| `imports.BindStatic("name", function)` | 通常関数・static メンバー関数のポインター。型は自動判定 |
+| `imports.BindRaw("name", object, &Class::Method)` | メンバー関数と対象オブジェクトの参照。const / noexcept に対応。対象は VM より長く生存させる |
+| `imports.BindLambda("name", lambda)` | 引数型を明記したラムダ。値キャプチャとラムダ本体を所有し、move 専用のキャプチャも使える。参照キャプチャ先の寿命は呼出し側が管理 |
 
 `Imports` は名前と callback の実体を所有し、VM 作成時に `std::move` で移譲します。生成後は登録を変更できません。VM は先に C ABI のハンドルを破棄し、その後で登録したラムダ等を解放します。`Vm` はコピー・移動不可で、同じスレッドで作成・操作・破棄します。破棄時にスレッド違反・実行中等で C ABI が解放を拒否した場合は `std::terminate` とします。`native_handle()` は既存の診断・統計 API 等へ渡す借用ハンドルです。利用側から直接破棄しないでください。
 
 引数は値渡しの `bool`、`std::int32_t`、`std::uint32_t`、`float`、`gvm::Vec2`、`gvm::Vec3`、返り値は同じ型と `void` です。`Vec2` は float の x / y、`Vec3` は x / y / z を持つ値型です。参照・ポインター・`double` 等の署名はコンパイル時に拒否します。呼出し時の値には通常の C++ の引数変換が適用されるため、意図しない数値変換を避けてください。汎用ラムダの `auto` 引数や、多重定義された呼出し演算子の推論は対象外です。オーバーロードした関数はポインターの型を明示するか、引数型を明記したラムダで包みます。
 
-`call` は 1,000,000 の fuel を使い、個別に変える場合は `vm.call_with_fuel(fuel, function, arguments...)` を使います。VM 作成時の容量制限は `gvm::Vm(bytes, std::move(imports), limits)` で指定します。準備時には C++ 側も名前・登録実体等を確保します。このホスト側の確保量は VM の `max_owned_bytes` の対象外です。通常の呼出しの引数・結果変換はスタック上で行います。
+`Call` は 1,000,000 の fuel を使い、個別に変える場合は `vm.CallWithFuel(fuel, function, arguments...)` を使います。VM 作成時の容量制限は `gvm::Vm(bytes, std::move(imports), limits)` で指定します。準備時には C++ 側も名前・登録実体等を確保します。このホスト側の確保量は VM の `max_owned_bytes` の対象外です。通常の呼出しの引数・結果変換はスタック上で行います。
 
 VM 操作の失敗は `gvm::Error` として通知し、`what()`、`status()`、`diagnostic()` で理由・C ABI 状態コード・位置と detail を確認できます。登録したホスト関数は普通に値を返し、意図した失敗だけ `throw gvm::HostFailure{非0のコード}` とします。簡易層が callback 内で捕捉し、C ABI のホスト失敗へ変換します。その他の C++ 例外と、不正な `HostFailure{0}` は detail=`UINT32_MAX` に変換します。例外を有効にしてビルドしてください。C++ 例外を使わずに状態コードを受け取りたい場合は、前節の C API を使用できます。
 
@@ -216,18 +218,18 @@ Rust の `PoolView` は VM を排他的に借用します。`len()`、`capacity(
 C++ の `gvm::PoolView` はスコープ終了で借用を解放し、コピー・移動はできません。次は `samples/language/values.glang` の集合を読む例です。
 
 ```cpp
-const auto seed = vm.function<void()>("seed_view");
-vm.call(seed);
+const auto seed = vm.ResolveFunction<void()>("seed_view");
+vm.Call(seed);
 {
-    const auto view = vm.inspect_pool("particles");
-    const auto x = view.column<float>("position", 0);
-    const auto active = view.column<std::uint8_t>("active");
+    const auto view = vm.InspectPool("particles");
+    const auto x = view.Column<float>("position", 0);
+    const auto active = view.Column<std::uint8_t>("active");
     // xとactiveはviewが生存する間だけ読み取る。
 }
-vm.reset();
+vm.Reset();
 ```
 
-`column<T>` は `std::span<const T>` を返し、型違いは ColumnTypeMismatch とします。T は float、std::int32_t、std::uint32_t、bool 列用の std::uint8_t に限定します。span の寿命は C++ の型では強制できないため、ビューの外へ保持しないでください。VM はビューより長く生存させ、ビューも生成したスレッドで破棄します。解放規則の違反でデストラクターが失敗した場合は std::terminate とします。
+`Column<T>` は `std::span<const T>` を返し、型違いは ColumnTypeMismatch とします。T は float、std::int32_t、std::uint32_t、bool 列用の std::uint8_t に限定します。span の寿命は C++ の型では強制できないため、ビューの外へ保持しないでください。VM はビューより長く生存させ、ビューも生成したスレッドで破棄します。解放規則の違反でデストラクターが失敗した場合は std::terminate とします。
 
 ## 1. 初期版で扱うもの
 
