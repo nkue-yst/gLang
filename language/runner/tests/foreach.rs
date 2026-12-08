@@ -72,6 +72,7 @@ fn kernel_metadata_effects_captures_and_back_edges_are_verified() {
         Op::PoolLen,
         Op::PoolClear,
         Op::ForEach,
+        Op::ParallelFor,
         Op::Jump,
     ] {
         let mut m = module();
@@ -206,15 +207,19 @@ fn foreach_rejects_external_writes_effects_and_unsupported_control() {
         "continue;",
         "return;",
         "foreach other in items {}",
+        "parallel_for other in items {}",
         "b = Item { x: 2 };",
     ] {
         let source = format!(
             "{prefix} export fn run() {{ let mut outer = 1; foreach b in items {{ {body} }} }}"
         );
-        assert!(
-            glang_compiler::compile(&source, "invalid.glang").is_err(),
-            "{body}"
-        );
+        for keyword in ["foreach", "parallel_for"] {
+            let program = source.replacen("foreach", keyword, 1);
+            assert!(
+                glang_compiler::compile(&program, "invalid.glang").is_err(),
+                "{program}"
+            );
+        }
     }
     for helper in [
         "fn impure() -> i32 { return n; }",
@@ -227,9 +232,40 @@ fn foreach_rejects_external_writes_effects_and_unsupported_control() {
         let source = format!(
             "{prefix} {helper} export fn run() {{ foreach b in items {{ b.x = impure(); }} }}"
         );
-        assert!(
-            glang_compiler::compile(&source, "impure.glang").is_err(),
-            "{helper}"
-        );
+        for keyword in ["foreach", "parallel_for"] {
+            let program = source.replace("foreach", keyword);
+            assert!(
+                glang_compiler::compile(&program, "impure.glang").is_err(),
+                "{program}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parallel_for_is_contextual_and_updates_fields() {
+    let source = r#"
+        struct Pair { x: i32; y: i32; }
+        state pairs: pool<Pair> = pool(1);
+        fn parallel_for() {}
+        export fn main() -> i32 {
+            parallel_for();
+            let mut parallel_for = 1;
+            parallel_for = 2;
+            if pairs.push(Pair { x: 1, y: 2 }) == false { return 1; }
+            parallel_for p in pairs {
+                p.x = p.x + parallel_for;
+                p.y = p.y + parallel_for;
+            }
+            return pairs.get(0).x + pairs.get(0).y;
+        }
+    "#;
+    let bytes = glang_compiler::compile(source, "fields.glang").unwrap();
+    for mut vm in [
+        Vm::new(&bytes, Limits::default()).unwrap(),
+        Vm::new_reference(&bytes, Limits::default()).unwrap(),
+    ] {
+        let main = vm.resolve_export("main", &[], Some(Type::I32)).unwrap();
+        assert_eq!(vm.call(main, &[], 10_000).unwrap(), Some(Value::i32(7)));
     }
 }

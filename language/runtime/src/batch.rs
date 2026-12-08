@@ -1,9 +1,14 @@
 //! 検証済みkernelを列単位で実行する。失敗時は未確定のブロックだけを従来の命令順で再実行する。
+#[path = "parallel.rs"]
+mod parallel;
 use crate::{
     kernel::{self, WIDTH},
     pool::Pool,
 };
 use gvm_bytecode::{Budget, Error, Function, Module, Op, Type, Value, arithmetic};
+pub(super) use parallel::Plans;
+use parallel::Worker;
+use parallel::{BLOCKS, ROWS};
 
 enum Action {
     Constant {
@@ -371,6 +376,7 @@ pub(super) fn execute(
     offsets: &[usize],
     fields: &[Vec<usize>],
     plan: &Plan,
+    worker: Option<&Worker>,
     pool: &mut Pool,
     captures: &[u32],
     regs: &mut [u32],
@@ -379,8 +385,56 @@ pub(super) fn execute(
 ) -> Result<(), Error> {
     pool.begin_blocks();
     masks[..plan.steps.len()].fill(0);
-    let words = offsets[1];
-    for start in (0..pool.len).step_by(WIDTH) {
+    let mut start = 0;
+    let mut failed = false;
+    if let Some(worker) = worker.filter(|_| pool.len >= 2 * ROWS) {
+        // 両区間の全命令を全要素が通っても予算が足りるときだけ並列に進める。
+        let setup =
+            (BLOCKS * plan.steps.len() + ROWS * (plan.fields.len() + captures.len())) as u64;
+        let maximum = plan.steps.iter().fold(setup, |sum, step| {
+            sum.saturating_add(BLOCKS as u64 + ROWS as u64 * step.work as u64)
+        });
+        while pool.len - start >= 2 * ROWS && *fuel / 2 >= maximum {
+            let mid = start + ROWS;
+            worker.start(index, pool, mid, captures);
+            start = blocks(plan, pool, captures, regs, masks, fuel, start, mid);
+            let cost = worker.finish(plan, pool, mid, start == mid);
+            // 前半の失敗を優先し、未確定の区間は元の入力から診断を再現する。
+            let Some(cost) = cost.filter(|_| start == mid) else {
+                failed = true;
+                break;
+            };
+            *fuel -= setup + cost;
+            start += ROWS;
+        }
+    }
+
+    // 端数や予算境界は従来の順序で処理する。
+    let end = pool.len;
+    if failed == false {
+        start = blocks(plan, pool, captures, regs, masks, fuel, start, end);
+    }
+    if start != end {
+        pool.clear_removals_from(start);
+        return kernel::execute::<WIDTH>(
+            module, index, offsets, fields, pool, captures, regs, masks, fuel, start,
+        );
+    }
+    pool.compact_blocks(fuel)
+}
+
+fn blocks(
+    plan: &Plan,
+    pool: &mut Pool,
+    captures: &[u32],
+    regs: &mut [u32],
+    masks: &mut [u64],
+    fuel: &mut u64,
+    begin: usize,
+    end: usize,
+) -> usize {
+    let words = plan.fields.len();
+    for start in (begin..end).step_by(WIDTH) {
         let count = (pool.len - start).min(WIDTH);
         let live = u64::MAX >> (WIDTH - count);
         let setup = (plan.steps.len() + count * (words + captures.len())) as u64;
@@ -398,11 +452,7 @@ pub(super) fn execute(
             run_block(plan, regs, masks, live, &mut remaining)
         });
         let Some(removed) = removed else {
-            // このブロックは未確定。元の予算・入力から始め、途中更新と最初の失敗位置を復元する。
-            pool.clear_removals_from(start);
-            return kernel::execute::<WIDTH>(
-                module, index, offsets, fields, pool, captures, regs, masks, fuel, start,
-            );
+            return start;
         };
         *fuel = remaining;
         pool.set_removals(start, removed);
@@ -418,5 +468,5 @@ pub(super) fn execute(
             }
         }
     }
-    pool.compact_blocks(fuel)
+    end
 }

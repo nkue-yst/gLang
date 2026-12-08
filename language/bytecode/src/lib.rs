@@ -282,6 +282,7 @@ operations! {
     PoolSet = 43,
     ForEach = 44,
     Remove = 45,
+    ParallelFor = 47,
 }
 
 impl Op {

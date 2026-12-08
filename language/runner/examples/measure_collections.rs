@@ -98,12 +98,20 @@ impl Run {
         info.peak = vm.stats().peak_owned_bytes;
         vm
     }
+    // 同じサンプルのループ指定だけを変え、計時区間と検算を共用する。
+    fn compile_collection(&self, source: &str, live: usize) -> (Vec<u8>, Info) {
+        if self.path == "parallel" {
+            compile(&source.replace("foreach ", "parallel_for "), live)
+        } else {
+            compile(source, live)
+        }
+    }
     fn bullets(&self, dim: usize, n: usize) {
         let name = format!("{}-{}d", if n < 100 { "C3" } else { "C0" }, dim);
         if self.enabled(&name) == false {
             return;
         }
-        let (bytes, mut info) = compile(Bullets::source(dim), n);
+        let (bytes, mut info) = self.compile_collection(Bullets::source(dim), n);
         let mut native = Bullets::new(dim, n);
         if self.path == "native" {
             self.measure(&name, n, &info, 1, || {
@@ -147,7 +155,7 @@ impl Run {
         let mut native = NativeItems::new(n);
         native.fill(n);
         native.step(&case);
-        let (bytes, mut info) = compile(&case.source(), native.live());
+        let (bytes, mut info) = self.compile_collection(&case.source(), native.live());
         if self.path == "native" {
             self.measure(&name, n, &info, 1, || {
                 native.fill(n);
@@ -288,7 +296,12 @@ fn main() {
         warm: args.get(2).map_or(30, |s| s.parse().unwrap()),
         samples: args.get(3).map_or(100, |s| s.parse().unwrap()),
     };
-    assert!(matches!(run.path.as_str(), "batch" | "reference" | "native") && run.samples > 0);
+    assert!(
+        matches!(
+            run.path.as_str(),
+            "batch" | "parallel" | "reference" | "native"
+        ) && run.samples > 0
+    );
     if run.enabled("timer") {
         run.measure("timer", 0, &Info::default(), 1, || {
             Instant::now().elapsed().as_nanos()

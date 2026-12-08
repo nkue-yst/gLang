@@ -71,7 +71,7 @@ fn signature(module: &Module, f: &Function, i: Instruction) -> Result<(), Error>
                 _ => return Err(bad()),
             }
         }
-        Op::ForEach => {
+        Op::ForEach | Op::ParallelFor => {
             let pool = module.pools.get(usize::from(i.a)).ok_or_else(bad)?;
             let kernel = module.functions.get(usize::from(i.b)).ok_or_else(bad)?;
             if f.kernel.is_some()
@@ -382,7 +382,7 @@ fn assignment(module: &Module, fi: usize, budget: &mut Budget) -> Result<(), Err
         if i.op == Op::PoolSet {
             read(i.a)?;
         }
-        if i.op == Op::ForEach {
+        if matches!(i.op, Op::ForEach | Op::ParallelFor) {
             for offset in 0..module.functions[usize::from(i.b)].parameters - 1 {
                 read(i.c + offset)?;
             }
@@ -603,6 +603,7 @@ pub fn verify(
                         | Op::Call
                         | Op::CallImport
                         | Op::ForEach
+                        | Op::ParallelFor
                         | Op::PoolLen
                         | Op::PoolCapacity
                         | Op::PoolPush
