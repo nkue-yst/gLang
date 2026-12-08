@@ -471,7 +471,7 @@ impl Builder<'_> {
             return Err(error(
                 "InvalidKernelEffect",
                 pos,
-                "pool operations are forbidden inside foreach",
+                "pool operations are forbidden inside foreach or parallel_for",
             ));
         }
         let ExprKind::Name(name) = &self.program.expressions[base].kind else {
@@ -714,7 +714,7 @@ impl Builder<'_> {
                 return Err(error(
                     "InvalidKernelEffect",
                     pos,
-                    "host calls are forbidden inside foreach",
+                    "host calls are forbidden inside foreach or parallel_for",
                 ));
             }
             return self.inline_call(index.declaration, values, pos);
@@ -833,6 +833,7 @@ impl Builder<'_> {
         element: &str,
         pool_name: &str,
         body: &[Statement],
+        parallel: bool,
         pos: Position,
     ) -> Result<(), CompileError> {
         let (pool_index, pool) = self
@@ -842,7 +843,13 @@ impl Builder<'_> {
             .enumerate()
             .find(|(_, p)| p.name == pool_name)
             .filter(|_| self.local(pool_name).is_none())
-            .ok_or_else(|| error("InvalidPool", pos, "foreach requires a state pool"))?;
+            .ok_or_else(|| {
+                error(
+                    "InvalidPool",
+                    pos,
+                    "foreach or parallel_for requires a state pool",
+                )
+            })?;
         let names = referenced_names(self.program, body);
         let mut locals = BTreeMap::new();
         for scope in &self.scopes {
@@ -946,7 +953,12 @@ impl Builder<'_> {
             self.emit(Op::Copy, register, local.register, 0, pos)?;
             arguments.push(register);
         }
-        self.emit(Op::ForEach, pool_index as u16, kernel_index, start, pos)?;
+        let op = if parallel {
+            Op::ParallelFor
+        } else {
+            Op::ForEach
+        };
+        self.emit(op, pool_index as u16, kernel_index, start, pos)?;
         self.free.extend(arguments);
         self.free.extend(snapshots);
         Ok(())
@@ -994,19 +1006,24 @@ impl Builder<'_> {
                 StatementKind::While(..)
                     | StatementKind::Break
                     | StatementKind::Continue
-                    | StatementKind::ForEach(..)
+                    | StatementKind::ForEach { .. }
             ) || (matches!(statement.kind, StatementKind::Return(_))
                 && self.inline_returns.is_empty()))
         {
             return Err(error(
                 "InvalidKernelControl",
                 pos,
-                "control flow is forbidden inside foreach",
+                "control flow is forbidden inside foreach or parallel_for",
             ));
         }
         match &statement.kind {
-            StatementKind::ForEach(element, pool, body) => {
-                self.foreach(element, pool, body, pos)?;
+            StatementKind::ForEach {
+                element,
+                pool,
+                body,
+                parallel,
+            } => {
+                self.foreach(element, pool, body, *parallel, pos)?;
             }
             StatementKind::Remove(name) => {
                 if self.function.kernel.is_none()
@@ -1016,7 +1033,7 @@ impl Builder<'_> {
                     return Err(error(
                         "InvalidRemove",
                         pos,
-                        "remove requires the current foreach element",
+                        "remove requires the current loop element",
                     ));
                 }
                 self.emit(Op::Remove, 0, 0, 0, pos)?;
@@ -1077,7 +1094,7 @@ impl Builder<'_> {
                     return Err(error(
                         "InvalidKernelEffect",
                         pos,
-                        "foreach cannot write state",
+                        "foreach and parallel_for cannot write state",
                     ));
                 }
                 if self.function.kernel.is_some()
@@ -1088,7 +1105,7 @@ impl Builder<'_> {
                     return Err(error(
                         "InvalidAssignment",
                         pos,
-                        "assign fields of the current foreach element",
+                        "assign fields of the current loop element",
                     ));
                 }
                 let root_ty = local.map(|v| v.ty).or(state.map(|v| v.1)).ok_or_else(|| {
@@ -1622,7 +1639,7 @@ fn referenced_names(program: &Program, body: &[Statement]) -> HashSet<String> {
                 expressions.push(*condition);
                 statements.extend(body);
             }
-            StatementKind::Block(body) | StatementKind::ForEach(_, _, body) => {
+            StatementKind::Block(body) | StatementKind::ForEach { body, .. } => {
                 statements.extend(body)
             }
             _ => {}

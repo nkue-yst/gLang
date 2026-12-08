@@ -127,7 +127,7 @@ pub struct Vm<'host> {
     kernel_registers: Vec<u32>,
     kernel_masks: Vec<u64>,
     kernel_width: usize,
-    plans: Vec<batch::Plan>,
+    plans: batch::Plans,
     state_offsets: Vec<usize>,
     record_offsets: Vec<Vec<usize>>,
     states: Vec<u32>,
@@ -287,6 +287,11 @@ impl<'host> Vm<'host> {
             .unwrap_or(0);
         let mut import_arguments = budget.vector(maximum)?;
         import_arguments.resize(maximum, Value::u32(0));
+        let plan_bytes = plans.capacity() * size_of::<batch::Plan>()
+            + plans.iter().map(batch::Plan::bytes).sum::<usize>();
+        let before_worker = budget.used;
+        let plans = batch::Plans::prepare(&module, &register_offsets, plans, &mut budget);
+        let worker_bytes = budget.used - before_worker;
         budget.release(bytes.len());
 
         let mut memory = MemoryUsage {
@@ -298,8 +303,8 @@ impl<'host> Vm<'host> {
                 + frames.capacity() * size_of::<Frame>(),
             kernel_bytes: kernel_registers.capacity() * size_of::<u32>()
                 + kernel_masks.capacity() * size_of::<u64>()
-                + plans.capacity() * size_of::<batch::Plan>()
-                + plans.iter().map(batch::Plan::bytes).sum::<usize>(),
+                + plan_bytes
+                + worker_bytes,
             management_bytes: 0,
         };
         memory.management_bytes = budget.used
@@ -603,7 +608,7 @@ impl<'host> Vm<'host> {
                         word_count(i.a) as u64
                     }
                 }
-                Op::ForEach => 1 + self.pools[usize::from(i.a)].len as u64,
+                Op::ForEach | Op::ParallelFor => 1 + self.pools[usize::from(i.a)].len as u64,
                 Op::PoolPush => {
                     let pool = &self.pools[usize::from(i.b)];
                     1 + if pool.len == pool.capacity {
@@ -665,7 +670,7 @@ impl<'host> Vm<'host> {
                     self.states[start..start + words]
                         .copy_from_slice(&self.registers[b..b + words]);
                 }
-                Op::ForEach => {
+                Op::ForEach | Op::ParallelFor => {
                     let index = usize::from(i.b);
                     let kernel_function = &self.module.functions[index];
                     let kernel_offsets = &self.register_offsets[index];
@@ -673,13 +678,14 @@ impl<'host> Vm<'host> {
                         kernel_offsets[usize::from(kernel_function.parameters)] - kernel_offsets[1];
                     let pool = &mut self.pools[usize::from(i.a)];
                     let captures = &self.registers[c..c + captures];
-                    if let Some(plan) = self.plans.get(index) {
+                    if let Some((plan, worker)) = self.plans.get(index, i.op) {
                         batch::execute(
                             &self.module,
                             index,
                             kernel_offsets,
                             &self.record_offsets,
                             plan,
+                            worker,
                             pool,
                             captures,
                             &mut self.kernel_registers,

@@ -59,7 +59,12 @@ pub enum StatementKind {
     While(ExprId, Vec<Statement>),
     Break,
     Continue,
-    ForEach(String, String, Vec<Statement>),
+    ForEach {
+        element: String,
+        pool: String,
+        body: Vec<Statement>,
+        parallel: bool,
+    },
     Remove(String),
     Block(Vec<Statement>),
 }
@@ -456,11 +461,26 @@ impl<'a> Parser<'a> {
                 Vec::new()
             };
             StatementKind::If(condition, yes, no)
-        } else if self.eat("foreach") {
+        } else if self.is("foreach")
+            || (self.is("parallel_for")
+                && self.tokens[self.at + 1]
+                    .text
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_'))
+        {
+            // 文頭で要素名が続く場合だけキーワードとし、既存の同名関数や変数を保つ。
+            let parallel = self.is("parallel_for");
+            self.at += 1;
             let element = self.ident()?;
             self.expect("in")?;
             let pool = self.ident()?;
-            StatementKind::ForEach(element, pool, self.block(depth + 1)?)
+            StatementKind::ForEach {
+                element,
+                pool,
+                body: self.block(depth + 1)?,
+                parallel,
+            }
         } else if self.eat("remove") {
             let element = self.ident()?;
             self.expect(";")?;
